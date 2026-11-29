@@ -1,11 +1,12 @@
 name: Deploy Main to Kubernetes
 
 on:
-  workflow_run:
-    workflows:
-      - Build and Push Docker Image
-    types:
-      - completed
+  workflow_call:
+    secrets:
+      KUBE_CONFIG:
+        required: true
+      UPDATE_TOKEN:
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -13,20 +14,14 @@ permissions:
 
 jobs:
   deploy-main:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - name: Set commit SHA
-        run: echo "COMMIT_SHA=${{ github.sha }}" >> $GITHUB_ENV
-
-      - name: Check if running in a pull request
-        if: ${{ github.event_name == 'pull_request' }}
-        run: echo "Running in a pull request, aborting workflow." && exit 0
-
-      - name: Deploy to Kubernetes
+      - name: Render Kubernetes manifests
+        env:
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           mkdir -p k8s
           cat <<EOF > k8s/deployment.yaml
@@ -60,9 +55,9 @@ jobs:
                   - name: GITHUB_REPOSITORY
                     value: "killedby.json"
                   - name: UPDATE_TOKEN
-                    value: "${{ secrets.UPDATE_TOKEN }}"
+                    value: "${UPDATE_TOKEN}"
                   - name: GITHUB_COMMIT_SHA
-                    value: ${{ env.COMMIT_SHA }}
+                    value: "${COMMIT_SHA}"
                   ports:
                   - containerPort: 8080
           ---
@@ -105,7 +100,7 @@ jobs:
                         number: 80
           EOF
 
-      - name: Deploy to Kubernetes
+      - name: Apply to Kubernetes
         uses: actions-hub/kubectl@v1.37.1
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
