@@ -24,39 +24,53 @@ jobs:
         with:
           # Build the PR head commit (not the synthetic merge commit)
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set image tags
         id: meta
         shell: bash
+        # Pass event data via env instead of ${{ }} inside the script, so values
+        # like the release tag name can never be expanded into shell code.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
 
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            PR="${{ github.event.pull_request.number }}"
-            SHA="${{ github.event.pull_request.head.sha }}"
-            {
-              echo "tags<<EOF"
-              echo "bacherik/killedby:pr-${PR}-${SHA}"
-              echo "bacherik/killedby:pr-${PR}"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            {
-              echo "tags<<EOF"
-              echo "bacherik/killedby:latest"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
-            {
-              echo "tags<<EOF"
-              echo "bacherik/killedby:${TAG}"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "Unsupported event: ${{ github.event_name }}" >&2
-            exit 1
-          fi
+          case "$EVENT_NAME" in
+            pull_request)
+              TAGS=$(printf '%s\n' \
+                "bacherik/killedby:pr-${PR_NUMBER}-${PR_SHA}" \
+                "bacherik/killedby:pr-${PR_NUMBER}")
+              ;;
+            push|workflow_dispatch)
+              if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+                echo "Refusing to tag 'latest' from $GITHUB_REF" >&2
+                exit 1
+              fi
+              TAGS="bacherik/killedby:latest"
+              ;;
+            release)
+              # Docker tags: [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}
+              if ! [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+                echo "Invalid release tag for Docker: $RELEASE_TAG" >&2
+                exit 1
+              fi
+              TAGS="bacherik/killedby:${RELEASE_TAG}"
+              ;;
+            *)
+              echo "Unsupported event: $EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
+
+          {
+            echo "tags<<EOF"
+            echo "$TAGS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -78,3 +92,11 @@ jobs:
 
       - name: Logout from DockerHub
         run: docker logout
+
+  deploy-main:
+    needs: build-and-push
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/publish-latest.yml
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
