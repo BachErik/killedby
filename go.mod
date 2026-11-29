@@ -1,6 +1,6 @@
 module bacherik/killedby
 
-go 1.27.1
+go 1.27.4
 
 require (
 	github.com/fogleman/gg v1.3.0
