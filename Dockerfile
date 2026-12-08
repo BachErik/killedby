@@ -1,5 +1,5 @@
 # Use an official Golang runtime as a parent image
-FROM golang:1.27.4-alpine
+FROM golang:1.27.5-alpine
 
 # Set the working directory inside the container
 WORKDIR /app
